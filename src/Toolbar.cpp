@@ -276,8 +276,16 @@ void ShowOrHideToolbar(MainWindow* win) {
 }
 
 void UpdateFindbox(MainWindow* win) {
-    SetWindowStyle(win->hwndFindBg, SS_WHITERECT, win->IsDocLoaded());
-    SetWindowStyle(win->hwndPageBg, SS_WHITERECT, win->IsDocLoaded());
+    // sleek: in dark themes the box backgrounds are flat input-colored fields
+    // (painted in WM_CTLCOLORSTATIC) without the white rect and black border
+    bool dark = IsCurrentThemeDark();
+    SetWindowStyle(win->hwndFindBg, SS_WHITERECT, win->IsDocLoaded() && !dark);
+    SetWindowStyle(win->hwndPageBg, SS_WHITERECT, win->IsDocLoaded() && !dark);
+    SetWindowStyle(win->hwndFindBg, WS_BORDER, !dark);
+    SetWindowStyle(win->hwndPageBg, WS_BORDER, !dark);
+    uint swpFlags = SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_FRAMECHANGED;
+    SetWindowPos(win->hwndFindBg, nullptr, 0, 0, 0, 0, swpFlags);
+    SetWindowPos(win->hwndPageBg, nullptr, 0, 0, 0, 0, swpFlags);
 
     InvalidateRect(win->hwndToolbar, nullptr, TRUE);
     UpdateWindow(win->hwndToolbar);
@@ -325,6 +333,25 @@ static LRESULT CALLBACK WndProcToolbar(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             SetBkMode(hdc, TRANSPARENT);
             auto br = GetStockBrush(NULL_BRUSH);
             return (LRESULT)br;
+        }
+        // sleek: Find / Page boxes and their edits share one flat input color
+        bool isInputPart = hStatic == win->hwndFindBg || hStatic == win->hwndPageBg ||
+                           hStatic == win->hwndFindEdit || hStatic == win->hwndPageEdit;
+        if (isInputPart && IsCurrentThemeDark()) {
+            static HBRUSH brInput = nullptr;
+            static COLORREF brInputCol = kThemeColorUnset;
+            COLORREF inputCol = GetInputBackgroundColor();
+            if (!brInput || brInputCol != inputCol) {
+                if (brInput) {
+                    DeleteObject(brInput);
+                }
+                brInput = CreateSolidBrush(inputCol);
+                brInputCol = inputCol;
+            }
+            SetTextColor(hdc, gCurrentTheme->window.textColor);
+            SetBkColor(hdc, inputCol);
+            SetBkMode(hdc, OPAQUE);
+            return (LRESULT)brInput;
         }
         if ((win->hwndFindBg != hStatic && win->hwndPageBg != hStatic) || theme::IsAppThemed()) {
             // Set color used in "Page:" and "Find:" labels

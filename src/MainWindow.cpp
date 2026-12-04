@@ -629,11 +629,15 @@ void UpdateControlsColors(MainWindow* win) {
 
     // logfa("retrieved doc colors in tree control: 0x%x 0x%x\n", treeTxtCol, treeBgCol);
 
-    COLORREF splitterCol = GetSysColor(COLOR_BTNFACE);
-    bool flatTreeWnd = false;
+    // sleek: in dark themes use a hairline-colored splitter and flat
+    // (borderless) trees instead of light-gray 3D edges
+    bool dark = IsCurrentThemeDark();
+    COLORREF splitterCol = dark ? GetSeparatorColor() : GetSysColor(COLOR_BTNFACE);
+    bool flatTreeWnd = dark;
 
     {
         auto tocTreeView = win->tocTreeView;
+        ApplyThemeToControl(tocTreeView->hwnd);
         tocTreeView->SetBackgroundColor(bgCol);
         tocTreeView->SetTextColor(txtCol);
 
@@ -647,6 +651,7 @@ void UpdateControlsColors(MainWindow* win) {
 
     auto favTreeView = win->favTreeView;
     if (favTreeView) {
+        ApplyThemeToControl(favTreeView->hwnd);
         favTreeView->SetBackgroundColor(bgCol);
         favTreeView->SetTextColor(txtCol);
 

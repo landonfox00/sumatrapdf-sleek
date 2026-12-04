@@ -3449,7 +3449,9 @@ void TabsCtrl::Paint(HDC hdc, RECT& rc) {
     gfx.SetPageUnit(UnitPixel);
 
     Theme* theme = gCurrentTheme;
-    SolidBrush br(GdipCol(theme->window.controlBackgroundColor));
+    // sleek: in dark themes the empty strip matches the title bar
+    bool sleekDark = IsCurrentThemeDark();
+    SolidBrush br(GdipCol(sleekDark ? GetCaptionBackgroundColor() : theme->window.controlBackgroundColor));
 
     Font f(hdc, GetDefaultGuiFont());
 
@@ -3476,6 +3478,19 @@ void TabsCtrl::Paint(HDC hdc, RECT& rc) {
     } else {
         tabBgBackground = AdjustLightness2(tabBgSelected, 25);
         tabBgHighlight = AdjustLightness2(tabBgSelected, 35);
+    }
+    // sleek: Chrome-style tabs. The active tab has the toolbar's color so the two
+    // read as one surface; inactive tabs melt into the title bar with dimmed text.
+    COLORREF tabTextInactive = textColor;
+    if (sleekDark) {
+        COLORREF strip = GetCaptionBackgroundColor();
+        tabBgBackground = strip;
+        tabBgHighlight = AdjustLightness2(strip, 7);
+        u8 tr, tg, tb, sr, sg, sb;
+        UnpackColor(textColor, tr, tg, tb);
+        UnpackColor(strip, sr, sg, sb);
+        // 60% text, 40% strip
+        tabTextInactive = RGB((tr * 3 + sr * 2) / 5, (tg * 3 + sg * 2) / 5, (tb * 3 + sb * 2) / 5);
     }
 
     COLORREF tabBgCol;
@@ -3525,7 +3540,7 @@ void TabsCtrl::Paint(HDC hdc, RECT& rc) {
         rTxt = ToGdipRectF(ti->r);
         rTxt.X += 8;
         rTxt.Width -= (8 + r.dx + 8);
-        br.SetColor(GdipCol(textColor));
+        br.SetColor(GdipCol((tabSelected == i || tabUnderMouse == i) ? textColor : tabTextInactive));
         WCHAR* ws = ToWstrTemp(ti->text);
         gfx.DrawString(ws, -1, &f, rTxt, &sf, &br);
     }

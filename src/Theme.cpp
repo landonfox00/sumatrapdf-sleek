@@ -19,6 +19,7 @@ Note: Colors are in format 0xBBGGRR, recommended to use RgbToCOLORREF
 
 #include "utils/BaseUtil.h"
 #include "utils/WinUtil.h"
+#include "utils/WinDynCalls.h"
 #include "Settings.h"
 #include "DisplayMode.h"
 #include "Theme.h"
@@ -73,37 +74,58 @@ static Theme gThemeLight = {
     false
 };
 
+// sleek: graphite palette. Layers from darkest to lightest:
+//   canvas around the pages < title bar / tab strip < toolbar, sidebar, active tab
+//   < input boxes < pages, so the pages float and the active tab joins the toolbar.
+constexpr COLORREF kSleekCanvas = RgbToCOLORREF(0x121318);
+constexpr COLORREF kSleekCaption = RgbToCOLORREF(0x16171c);
+constexpr COLORREF kSleekChrome = RgbToCOLORREF(0x1c1e24);
+constexpr COLORREF kSleekInput = RgbToCOLORREF(0x262931);
+constexpr COLORREF kSleekSeparator = RgbToCOLORREF(0x2a2d36);
+constexpr COLORREF kSleekPage = RgbToCOLORREF(0x1f2128);
+constexpr COLORREF kSleekPageText = RgbToCOLORREF(0xd5d8df);
+constexpr COLORREF kSleekText = RgbToCOLORREF(0xc3c7d0);
+constexpr COLORREF kSleekLink = RgbToCOLORREF(0x7aa2f7);
+
 static Theme gThemeDark = {
     // Theme Name
     _TRN("Dark"),
     // Window theme
     {
-        // Main Background Color
-        RgbToCOLORREF(0x263238),
-         // Control background Color
-        RgbToCOLORREF(0x263238),
+        // Main Background Color (canvas around the pages, home page)
+        kSleekCanvas,
+        // Control background Color (toolbar, sidebar, menus, active tab)
+        kSleekChrome,
         // Main Text Color
-        //kColWhite,
-        AdjustLightness2(RgbToCOLORREF(0x263238), 150),
+        kSleekText,
         // Main Link Color
-        //RgbToCOLORREF(0x80CBAD)
-        AdjustLightness2(RgbToCOLORREF(0x263238), 110),
+        kSleekLink,
     },
     // Notifications
     {
         // Background color
-        AdjustLightness2(gThemeDark.window.backgroundColor, 10),
+        RgbToCOLORREF(0x24272e),
         // Text color
-        gThemeDark.window.textColor,
+        kSleekText,
         // Highlight color
-        /*AdjustLightness2*/(RgbToCOLORREF(0x33434B), 10),
+        RgbToCOLORREF(0x2c3a55),
         // Highlight text color
-        gThemeDark.window.textColor,
+        RgbToCOLORREF(0xe8ebf2),
         // Progress bar color
-        gThemeDark.window.linkColor
+        kSleekLink
     },
     // Colorize standard controls
-    true
+    true,
+    // captionBackgroundColor
+    kSleekCaption,
+    // documentBackgroundColor
+    kSleekPage,
+    // documentTextColor
+    kSleekPageText,
+    // inputBackgroundColor
+    kSleekInput,
+    // separatorColor
+    kSleekSeparator,
 };
 
 static Theme gThemeDarker = {
@@ -224,7 +246,124 @@ void GetDocumentColors(COLORREF& text, COLORREF& bg) {
         } else {
             bg = AdjustLightness2(bg, 8);
         }
+        // sleek: explicit page colors win over the derived ones
+        if (gCurrentTheme->documentTextColor != kThemeColorUnset) {
+            text = gCurrentTheme->documentTextColor;
+        }
+        if (gCurrentTheme->documentBackgroundColor != kThemeColorUnset) {
+            bg = gCurrentTheme->documentBackgroundColor;
+        }
     }
+}
+
+// sleek: helpers for the dark chrome
+
+bool IsCurrentThemeDark() {
+    return gCurrentTheme->colorizeControls && !IsLightColor(gCurrentTheme->window.controlBackgroundColor);
+}
+
+COLORREF GetCaptionBackgroundColor() {
+    if (gCurrentTheme->captionBackgroundColor != kThemeColorUnset) {
+        return gCurrentTheme->captionBackgroundColor;
+    }
+    return gCurrentTheme->window.controlBackgroundColor;
+}
+
+COLORREF GetInputBackgroundColor() {
+    if (gCurrentTheme->inputBackgroundColor != kThemeColorUnset) {
+        return gCurrentTheme->inputBackgroundColor;
+    }
+    return gCurrentTheme->window.controlBackgroundColor;
+}
+
+COLORREF GetSeparatorColor() {
+    if (gCurrentTheme->separatorColor != kThemeColorUnset) {
+        return gCurrentTheme->separatorColor;
+    }
+    return GetSysColor(COLOR_BTNFACE);
+}
+
+// Undocumented uxtheme exports used by Explorer, Notepad++ and Windows Terminal
+// to opt a Win32 app into dark scrollbars and dark common controls.
+// Ordinal 135 is SetPreferredAppMode on 1903+ (AllowDarkModeForApp(bool) on 1809);
+// passing 2 (ForceDark) or 0 (Default) works with both signatures.
+using SetPreferredAppModeFn = int(WINAPI*)(int);
+using AllowDarkModeForWindowFn = BOOL(WINAPI*)(HWND, BOOL);
+using FlushMenuThemesFn = void(WINAPI*)();
+using SetWindowThemeFn = HRESULT(WINAPI*)(HWND, LPCWSTR, LPCWSTR);
+
+static SetPreferredAppModeFn gSetPreferredAppMode = nullptr;
+static AllowDarkModeForWindowFn gAllowDarkModeForWindow = nullptr;
+static FlushMenuThemesFn gFlushMenuThemes = nullptr;
+static SetWindowThemeFn gSetWindowTheme = nullptr;
+static int gAppliedAppMode = -1;
+
+static void InitDarkModeApis() {
+    static bool didInit = false;
+    if (didInit) {
+        return;
+    }
+    didInit = true;
+    HMODULE ux = LoadLibraryExW(L"uxtheme.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!ux) {
+        return;
+    }
+    // ordinals 133/135/136 exist only on Windows 10 1809 (build 17763) and later
+    if (!IsWindows10OrGreater()) {
+        return;
+    }
+    gSetPreferredAppMode = (SetPreferredAppModeFn)GetProcAddress(ux, MAKEINTRESOURCEA(135));
+    gAllowDarkModeForWindow = (AllowDarkModeForWindowFn)GetProcAddress(ux, MAKEINTRESOURCEA(133));
+    gFlushMenuThemes = (FlushMenuThemesFn)GetProcAddress(ux, MAKEINTRESOURCEA(136));
+    gSetWindowTheme = (SetWindowThemeFn)GetProcAddress(ux, "SetWindowTheme");
+}
+
+static void ApplyAppMode() {
+    InitDarkModeApis();
+    int mode = IsCurrentThemeDark() ? 2 : 0;
+    if (mode == gAppliedAppMode || !gSetPreferredAppMode) {
+        return;
+    }
+    gAppliedAppMode = mode;
+    gSetPreferredAppMode(mode);
+    if (gFlushMenuThemes) {
+        gFlushMenuThemes();
+    }
+}
+
+void ApplyThemeToControl(HWND hwnd) {
+    if (!hwnd) {
+        return;
+    }
+    ApplyAppMode();
+    bool dark = IsCurrentThemeDark();
+    if (gAllowDarkModeForWindow) {
+        gAllowDarkModeForWindow(hwnd, dark ? TRUE : FALSE);
+    }
+    if (gSetWindowTheme) {
+        gSetWindowTheme(hwnd, dark ? L"DarkMode_Explorer" : L"Explorer", nullptr);
+    }
+    SendMessageW(hwnd, WM_THEMECHANGED, 0, 0);
+}
+
+void ApplyThemeToFrame(HWND hwnd) {
+    if (!hwnd) {
+        return;
+    }
+    ApplyAppMode();
+    bool dark = IsCurrentThemeDark();
+    if (gAllowDarkModeForWindow) {
+        gAllowDarkModeForWindow(hwnd, dark ? TRUE : FALSE);
+    }
+    // DWMWA_USE_IMMERSIVE_DARK_MODE: 20 on 20H1+, 19 on 1809..1909
+    BOOL useDark = dark ? TRUE : FALSE;
+    if (FAILED(dwm::SetWindowAttribute(hwnd, 20, &useDark, sizeof(useDark)))) {
+        dwm::SetWindowAttribute(hwnd, 19, &useDark, sizeof(useDark));
+    }
+    // DWMWA_BORDER_COLOR (Windows 11): a hairline matching the chrome instead of
+    // the light system border; DWMWA_COLOR_DEFAULT restores the system border.
+    COLORREF border = dark ? GetSeparatorColor() : 0xFFFFFFFF;
+    dwm::SetWindowAttribute(hwnd, 34, &border, sizeof(border));
 }
 
 COLORREF GetMainWindowBackgroundColor() {

@@ -164,7 +164,8 @@ void CaptionInfo::UpdateColors(bool activeWindow) {
                                                                   : GetSysColor(COLOR_INACTIVECAPTIONTEXT);
     }
     if (gGlobalPrefs->useTabs) {
-        COLORREF col = gCurrentTheme->window.controlBackgroundColor;
+        // sleek: title bar matches the tab strip (darker than the toolbar)
+        COLORREF col = IsCurrentThemeDark() ? GetCaptionBackgroundColor() : gCurrentTheme->window.controlBackgroundColor;
         dwm::SetCaptionColor(::GetParent(hwnd), col);
     }
 }

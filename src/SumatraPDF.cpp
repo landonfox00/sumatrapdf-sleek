@@ -1443,6 +1443,10 @@ static MainWindow* CreateMainWindow() {
         win->frameRateWnd->Create(win->hwndCanvas);
     }
 
+    // sleek: dark title bar / border and dark canvas scrollbars
+    ApplyThemeToFrame(win->hwndFrame);
+    ApplyThemeToControl(win->hwndCanvas);
+
     // hide scrollbars to avoid showing/hiding on empty window
     ShowScrollBar(win->hwndCanvas, SB_BOTH, FALSE);
 
@@ -1543,6 +1547,9 @@ static void UpdateThemeForWindow(MainWindow* win) {
     DeleteObject(win->brControlBgColor);
     win->brControlBgColor = CreateSolidBrush(gCurrentTheme->window.controlBackgroundColor);
 
+    ApplyThemeToFrame(win->hwndFrame);
+    ApplyThemeToControl(win->hwndCanvas);
+    UpdateFindbox(win);
     UpdateControlsColors(win);
     RebuildMenuBarForWindow(win);
     CaptionUpdateUI(win, win->caption);

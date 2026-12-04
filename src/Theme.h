@@ -39,7 +39,20 @@ struct Theme {
     NotificationStyle notifications;
     // Whether or not we colorize standard Windows controls and window areas
     bool colorizeControls;
+
+    // sleek: optional colors. kThemeColorUnset means "derive as upstream does".
+    // Title bar / tab strip behind inactive tabs
+    COLORREF captionBackgroundColor = 0xFF000000;
+    // Page background and text when FixedPageUI.InvertColors = true
+    COLORREF documentBackgroundColor = 0xFF000000;
+    COLORREF documentTextColor = 0xFF000000;
+    // Find / Page boxes in the toolbar
+    COLORREF inputBackgroundColor = 0xFF000000;
+    // Sidebar splitters and hairlines
+    COLORREF separatorColor = 0xFF000000;
 };
+
+constexpr COLORREF kThemeColorUnset = 0xFF000000;
 
 extern Theme* gCurrentTheme;
 void SelectNextTheme();
@@ -54,6 +67,17 @@ int GetCurrentThemeIndex();
 // configured through themes.
 void GetDocumentColors(COLORREF& text, COLORREF& bg);
 COLORREF GetMainWindowBackgroundColor();
+
+// sleek: helpers for the dark chrome
+bool IsCurrentThemeDark();
+COLORREF GetCaptionBackgroundColor();
+COLORREF GetInputBackgroundColor();
+COLORREF GetSeparatorColor();
+// Dark scrollbars and themed controls: "DarkMode_Explorer" when the theme is dark,
+// "Explorer" otherwise. Safe to call repeatedly.
+void ApplyThemeToControl(HWND hwnd);
+// Dark title bar, caption buttons and window border (Windows 10 1809+ / 11)
+void ApplyThemeToFrame(HWND hwnd);
 
 constexpr COLORREF RgbToCOLORREF(COLORREF rgb) {
     return ((rgb & 0x0000FF) << 16) | (rgb & 0x00FF00) | ((rgb & 0xFF0000) >> 16);
